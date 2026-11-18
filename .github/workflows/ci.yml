@@ -1,0 +1,32 @@
+name: ci
+
+on: [push, pull_request]
+
+jobs:
+  contract:
+    name: helper + registry contract (no WSL needed)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Dry smoke test
+        run: node test/smoke.mjs --dry
+
+  wsl:
+    name: real wsl.exe call (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install a WSL distribution
+        run: |
+          wsl --install --no-distribution
+          wsl --install -d Ubuntu --no-launch
+          wsl --update
+          wsl -l -v
+      - name: Smoke test through wsl.exe
+        run: node test/smoke.mjs
