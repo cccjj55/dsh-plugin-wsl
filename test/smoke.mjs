@@ -4,7 +4,9 @@
  *   node test/smoke.mjs            # real WSL call (Windows only)
  *   node test/smoke.mjs --dry      # skip the spawn, only check pure helpers
  */
-import { apply, buildArgv, formatResult, runInWsl, shellQuote } from '../lib/index.js'
+import { PassThrough } from 'node:stream'
+import { finished } from 'node:stream/promises'
+import { apply, buildArgv, captureOutput, formatResult, runInWsl, shellQuote } from '../lib/index.js'
 
 const dry = process.argv.includes('--dry')
 let failures = 0
@@ -41,6 +43,19 @@ const fake = { ok: true, exitCode: 0, timedOut: false, durationMs: 12, stdout: '
 const rendered = formatResult(fake, 'uname')
 check('format includes exit code', rendered.split('\n')[1].startsWith('exit=0'), true)
 check('format includes stdout', rendered.includes('liunx'), true)
+const log = new PassThrough()
+const collect = captureOutput(log, 3)
+const bytes = Buffer.from('仿真🛠' + 'x'.repeat(10000))
+log.write(bytes.subarray(0, 2))
+log.write(bytes.subarray(2, 50))
+log.end(bytes.subarray(50))
+await finished(log)
+check('UTF-8 split, full skipped count', collect(), {
+  text: '仿真🛠\n… [truncated 10000 chars]', truncated: true,
+})
+const failed = formatResult({ ...fake, ok: false, exitCode: 42, stderr: 'replay failed', truncated: true }, 'replay')
+check('failure and truncation visible together', failed.includes('exit=42') &&
+  failed.includes('replay failed') && failed.includes('output was truncated'), true)
 
 // --- real spawn (opt-in) ----------------------------------------------------
 if (!dry) {
@@ -49,6 +64,10 @@ if (!dry) {
   console.log(formatResult(result, 'echo …; python3 -V'))
   check('real call exit code', result.exitCode, 0)
   check('real call mentions Linux', result.stdout.includes('hello from Linux'), true)
+  const error = await runInWsl("printf '%04096d' 0; echo 'fixture_failed' >&2; exit 42", { maxOutput: 256 })
+  check('nonzero exit is preserved', [error.exitCode, error.ok, error.timedOut], [42, false, false])
+  check('long stdout accurately shortened', error.stdout.endsWith('[truncated 3840 chars]'), true)
+  check('stderr preserved separately', error.stderr.includes('fixture_failed'), true)
 }
 
 console.log(failures ? `\n${failures} failure(s)` : '\nall checks passed')

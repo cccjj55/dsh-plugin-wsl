@@ -1,25 +1,24 @@
-# dsh-plugin-wsl
+# dsh-plugin-wsl · 在 Windows 上定位 Linux 回放任务的失败
 
-**Run bash inside WSL from dsh.** One tool, `wsl_sh`, with exit code, timeout and an honest truncation notice.
+从 Windows 调用 WSL 做仿真回放时，几千行进度日志很容易淹没最后的报错。我把标准输出、标准错误和退出码分开返回，让调用方即使只看到前几行，也能区分任务失败、超时和日志截断。
 
-dsh on Windows can only run Windows-native commands. Most robotics / ML work is Linux-shaped —
-`pip`, `colcon`, `nvidia-smi`, `systemd`, `apt` — so the usual workaround is copying commands into
-another terminal by hand. This plugin closes that loop: the agent calls `wsl_sh`, gets stdout/stderr
-and a real exit code back, and keeps going.
+[查看 WSL 调用](lib/index.js) · [重放失败案例](test/demo-report.mjs) · [查看自动测试](test/smoke.mjs)
 
+![一次真实 WSL 命令产生 4096 个模拟日志字符，保留 256 个，省略 3840 个。标准错误保留失败标记，退出码为 42。](docs/replay.svg)
+
+**实跑案例**　用 Bash 生成 128 行模拟帧日志，向标准错误写入失败标记并主动返回 42。插件在两个输出流上分别限制长度。本次标准输出收到 4,096 个字符，保留 256 个，准确报告省略的 3,840 个，调用方仍读到了失败标记。
+
+**我的改动**　用流式 UTF-8 解码处理跨块中文和表情字符，按 Unicode 码点计算截断长度。达到限制后继续计数，内存只保留前缀。测试覆盖非零退出、跨块文本和超长日志。演示图只写入经过断言的固定字段，不包含本机原始日志。
+
+```bash
+node test/demo-report.mjs   # Windows + WSL，重建 docs/replay.svg
+node test/smoke.mjs         # 同时覆盖成功和失败的 WSL 命令
+node test/smoke.mjs --dry   # 其他系统可单独检查解码、截断与格式化
 ```
-$ uname -a && python3 -V
-exit=0  duration=2631ms
---- stdout ---
-Linux DESKTOP 6.6.87.2-microsoft-standard-WSL2 x86_64 GNU/Linux
-Python 3.12.3
---- stderr ---
-wsl: 检测到 localhost 代理配置，但未镜像到 WSL。NAT 模式下的 WSL 不支持 localhost 代理。
-```
 
-(The stderr line above is real: WSL warns about the proxy setup on every call. The plugin passes it
-through instead of hiding it — that warning is why a `pip install` is slow, and hiding it would cost
-you an hour of debugging.)
+## Bash commands from dsh on Windows
+
+The `wsl_sh` tool invokes Bash in a selected WSL distribution and returns the exit status, timeout flag and bounded output from each stream.
 
 ## Install
 
@@ -70,8 +69,7 @@ plugins:
   The plugin sets `WSL_UTF8=1` before spawning so the two streams never mix into mojibake.
 - **Truncation is reported, not silenced.** Output is capped (default 20 000 chars) and the result
   says so. A truncated test log that looks complete is worse than an obviously truncated one.
-- **Timeout kills the process and returns what was produced**, with `timedOut` set, so the caller can
-  decide whether a longer bound is worth it.
+- **Timeout stops the local WSL client** and sets `timedOut`. Descendant processes inside Linux may still be running.
 - **Fails loudly off Windows.** On Linux/macOS it throws a message pointing at the built-in `bash`
   tool instead of surfacing a confusing spawn error.
 
